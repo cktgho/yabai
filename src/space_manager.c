@@ -955,24 +955,48 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
     // https://github.com/thenickdude/wacom-driver-fix/blob/bdfda9a788934c88d09d31ea6a42664b9ba1471e/Readme.md
     // Technique first observed in practice, and reverse-engineered from, BetterTouchTool.
     //
+    bool synthesized = false;
 
-    CGEventRef event_dock_control = CGEventCreate(NULL);
-    if (!event_dock_control) return false;
+    //
+    // NOTE: Steps are posted back to back. A pause between them lets the Dock drop a step, leaving
+    // the switch short of the destination.
+    //
+    if (workspace_is_macos_goldengate()) {
+        int direction = (new_index - cur_index) > 0 ? 1 : -1;
 
-    float sign = (new_index - cur_index) > 0 ? 1.0 : -1.0;
-    CGEventSetIntegerValueField(event_dock_control, /* kCGSEventTypeField            */  55, /* kCGSEventDockControl       */ 30);
-    CGEventSetIntegerValueField(event_dock_control, /* kCGEventGestureHIDType        */ 110, /* kIOHIDEventTypeDockSwipe   */ 23);
-    CGEventSetIntegerValueField(event_dock_control, /* kCGEventGestureSwipeMotion    */ 123, /* kCGGestureMotionHorizontal */  1);
-    CGEventSetDoubleValueField(event_dock_control,  /* kCGEventGestureSwipeProgress  */ 124, sign);
-    CGEventSetDoubleValueField(event_dock_control,  /* kCGEventGestureSwipeVelocityX */ 129, sign * 9999.0);
+        synthesized = true;
+        for (int i = 0; i < count; ++i) {
+            if (!space_gesture_swipe(direction)) {
+                synthesized = false;
+                break;
+            }
+        }
+    } else {
+        CGEventRef event_dock_control = CGEventCreate(NULL);
+        if (event_dock_control) {
+            synthesized = true;
 
-    for (int i = 0; i < count; ++i) {
-        CGEventSetIntegerValueField(event_dock_control, /* kCGEventGesturePhase */ 132, /* kCGSGesturePhaseBegan */ 1);
-        CGEventPost(kCGSessionEventTap, event_dock_control);
-        CGEventSetIntegerValueField(event_dock_control, /* kCGEventGesturePhase */ 132, /* kCGSGesturePhaseEnded */ 4);
-        CGEventPost(kCGSessionEventTap, event_dock_control);
+            float sign = (new_index - cur_index) > 0 ? 1.0 : -1.0;
+            CGEventSetIntegerValueField(event_dock_control, /* kCGSEventTypeField            */  55, /* kCGSEventDockControl       */ 30);
+            CGEventSetIntegerValueField(event_dock_control, /* kCGEventGestureHIDType        */ 110, /* kIOHIDEventTypeDockSwipe   */ 23);
+            CGEventSetIntegerValueField(event_dock_control, /* kCGEventGestureSwipeMotion    */ 123, /* kCGGestureMotionHorizontal */  1);
+            CGEventSetDoubleValueField(event_dock_control,  /* kCGEventGestureSwipeProgress  */ 124, sign);
+            CGEventSetDoubleValueField(event_dock_control,  /* kCGEventGestureSwipeVelocityX */ 129, sign * 9999.0);
+
+            for (int i = 0; i < count; ++i) {
+                CGEventSetIntegerValueField(event_dock_control, /* kCGEventGesturePhase */ 132, /* kCGSGesturePhaseBegan */ 1);
+                CGEventPost(kCGSessionEventTap, event_dock_control);
+                CGEventSetIntegerValueField(event_dock_control, /* kCGEventGesturePhase */ 132, /* kCGSGesturePhaseEnded */ 4);
+                CGEventPost(kCGSessionEventTap, event_dock_control);
+            }
+            CFRelease(event_dock_control);
+        }
     }
-    CFRelease(event_dock_control);
+
+    if (!synthesized) {
+        __atomic_store_n(&__pending_synthesized_gesture, false, __ATOMIC_RELEASE);
+        return false;
+    }
 
     if (focus_display) {
         display_manager_set_active_display_id(new_did);
